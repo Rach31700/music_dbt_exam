@@ -1,6 +1,9 @@
 -----------------------------------------------------------------------------------------------------------------------------
 -- README.md décrit tout le process réalisé via le terminal de VSCode depuis la machine virtuelle Liora 
 -----------------------------------------------------------------------------------------------------------------------------
+Vous trouverez également le fichier doc.txt expliquant l'examen et le script sql pour snowflake music_snowflake_init 
+qui réintialise tout le projet déjà réalisé sur l'évalution Snowflake.
+
 Sur le site GitHub : -- Initialisation du repertoire music_dbt_exam dans GitHub 
 -----------------------------------------------------------------------------------------------
 Depuis le terminal VScode connecté à la VM Liora :
