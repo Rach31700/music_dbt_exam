@@ -1,0 +1,16 @@
+
+version: 2
+
+sources:
+  - name: music
+    description: "Données musicales chargées depuis le bucket S3 dans snowflake"
+    database: MUSIC_DB
+    schema: PUBLIC
+    tables:
+      - name: ALBUM
+      - name: ARTIST 
+      - name: GENRE 
+      - name: MEDIATYPE
+      - name: PLAYLIST
+      - name: PLAYLISTTRACK
+      - name: TRACK
