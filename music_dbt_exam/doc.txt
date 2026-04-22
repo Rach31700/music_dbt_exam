@@ -1,0 +1,280 @@
+EXAMEN DATA WAREHOUSING - Migration du projet Snowflake MUSIC_DB vers DBT
+
+
+1.  Introduction
+
+Le présent document décrit le travail réalisé dans le cadre de l’examen de Data Warehousing.
+L’objectif est de migrer un projet Data Warehouse initialement développé en SQL natif sur Snowflake, lors de l’évaluation Snowflake du SPRINT03, vers une solution structurée et industrialisée basée sur l’outil dbt.
+
+
+2.  Architecture cible  ELT
+
+Le projet repose sur une architecture de type ELT (Extract, Load, Transform).
+La phase d’Extract & Load consiste à charger les données source telles quelles dans Snowflake. 
+Les fichiers proviennent d’un bucket S3 et sont intégrés sans transformation préalable. 
+Ce processus est identique à celui mis en place lors de l’évaluation Snowflake du SPRINT03.
+La phase de Transform est entièrement prise en charge par dbt. 
+Les transformations SQL, la modélisation en étoile ainsi que la création des vues analytiques sont réalisées via des modèles dbt.
+Enfin, la couche de consommation correspond aux vues analytiques produites par dbt. 
+Ces vues sont directement exploitables par des outils de reporting ou d’analyse.
+
+
+3.  Initialisation de l’environnement Snowflake
+Script : music_db_init_snowflake.sql exécuter depuis le Workspace de Snowflake
+
+Cette étape reprend le travail effectué lors du SPRINT03 et permet de préparer l’environnement Snowflake nécessaire au projet.
+Un warehouse nommé WH_LOAD est créé afin de disposer de la puissance de calcul requise pour les chargements et les transformations.
+La base de données MUSIC_DB est ensuite créée, ainsi que deux schémas :
+
+• PUBLIC, qui correspond à la couche RAW
+• STAR_SCHEMA, qui correspond à la couche analytique
+
+Les données sources sont hébergées dans le bucket S3 suivant : s3://mc-snowflake/sample/music/
+Un stage Snowflake est créé pour établir la connexion avec le bucket S3.
+Deux formats de fichiers CSV sont définis afin de gérer correctement la structure des fichiers fournis.
+Les données sont chargées dans Snowflake à l’aide des commandes COPY INTO.
+Les tables chargées constituent la couche RAW du Data Warehouse : ARTIST, ALBUM, TRACK, GENRE, MEDIATYPE, PLAYLIST et PLAYLISTTRACK.
+Ces tables stockent les données sans transformation majeure et représentent les principales entités métier : 
+artistes, albums, morceaux, genres, supports, playlists et relations entre playlists et morceaux.
+
+
+4.  Utilisation de DBT
+
+4.1. Organisation du projet DBT
+Le projet dbt, music_dbt_exam, est initialisé à l’aide de la commande suivante :
+
+dbt init music_dbt_exam
+
+L’arborescence du projet est organisée de manière à séparer clairement les sources, les modèles analytiques et les vues de consommation.
+J'ai restructuré le dossier models pour avoir séparément :
+
+• un dossier sources pour la déclaration des tables brutes,
+• un dossier marts pour la modélisation en étoile,
+• un dossier analytics pour les vues répondant aux questions de l’examen.
+
+music_dbt_exam/
+├── dbt_project.yml
+├── models/
+│   ├── sources/
+│   │   └── schema.yml
+│   ├── marts/
+│   │   ├── dimensions/
+│   │   └── facts/
+│   └── analytics/
+
+4.2. Configuration du projet
+
+• profiles.yml : Configuration de la connexion à Snowflake (.dbt/profiles.yml)
+Il définit le compte, l’utilisateur, le rôle, la base de données MUSIC_DB, le schéma STAR_SCHEMA, le warehouse WH_LOAD 
+ainsi que le nombre de threads utilisés.
+
+	music_dbt_exam:
+  	  outputs:
+    	    dev:
+      	      type: snowflake
+       	      account: gtknakz-fg94948
+      	      user: IAK
+       	      password: Kali!1969Kali!
+      	      role: ACCOUNTADMIN
+      	      database: MUSIC_DB
+      	      schema: STAR_SCHEMA
+      	      warehouse: WH_LOAD
+      	      threads: 4
+  	  target: dev
+
+
+• dbt_project.yml : Configuration globale du projet dbt
+il définit notamment :
+	- le nom du projet,
+	- les chemins des modèles,
+	- la stratégie de matérialisation,
+	- l’utilisation de tags pour distinguer le schéma en étoile et les vues analytiques.
+	Les modèles du dossier marts sont matérialisés en tables et tagués star_schema.
+	Les modèles du dossier analytics sont matérialisés en vues et tagués analytics_exam. 
+	
+	name: 'music_dbt_exam'
+	version: '1.0.0'
+	config-version: 2
+
+	profile: 'music_dbt_exam'
+
+	model-paths: ['models']
+	analysis-paths: ['analyses']
+	test-paths: ['tests']
+	seed-paths: ['seeds']
+	macro-paths: ['macros']
+	target-path: 'target'
+
+	clean-targets:
+  	 - 'target'
+  	 - 'dbt_packages'
+
+	models:
+  	 music_dbt_exam:
+    	  marts:
+      	   +materialized: table
+      	   +tags: ['star_schema']
+    	  analytics:
+      	   +materialized: view
+      	   +tags: ['analytics_exam']
+
+• schema.yml : Les tables Snowflake du schéma PUBLIC sont déclarées comme sources dans dbt.
+Chaque source est définie avec son nom, sa base de données, son schéma et la liste des tables correspondantes.
+Cette déclaration permet d’utiliser proprement la fonction source() dans les modèles dbt et d’assurer une traçabilité claire des données brutes.
+
+	version: 2
+
+	sources:
+  	 - name: music
+	   description: "Données musicales chargées depuis S3 dans Snowflake"
+    	   database: MUSIC_DB
+    	   schema: PUBLIC
+    	   tables:
+      	    - name: ALBUM
+      	    - name: ARTIST
+      	    - name: GENRE
+      	    - name: MEDIATYPE
+      	    - name: PLAYLIST
+      	    - name: PLAYLISTTRACK
+      	    - name: TRACK
+
+4.3. Modélisation en étoile avec DBT
+
+La modélisation en étoile est implémentée dans le dossier marts du projet dbt.
+Les modèles y sont matérialisés en tables dans le schéma STAR_SCHEMA.
+Les dimensions créées sont :
+	dim_artist
+	dim_album
+	dim_genre
+	dim_mediatype
+	dim_track
+	dim_playlist
+
+La table de faits fac_track_playlist constitue le cœur du schéma analytique.
+
+4.3.1. Tables de dimensions
+
+	dim_artist.sql : Ce modèle construit la dimension ARTIST. 
+Il transforme la table source ARTIST du schéma PUBLIC en une table analytique. 
+Chaque ligne représente un artiste unique avec ses attributs descriptifs tels que le nom, l’année de naissance et le pays. 
+Cette dimension permet l’analyse par artiste et est utilisée dans plusieurs requêtes analytiques.
+
+	dim_album.sql : Ce modèle construit la dimension ALBUM. 
+Chaque enregistrement correspond à un album musical. 
+La table contient le titre de l’album, l’identifiant de l’artiste associé, l’année de production ainsi que le nombre de CD. 
+Cette dimension est essentielle pour les analyses temporelles et par production musicale.
+
+	dim_genre.sql : Ce modèle matérialise la dimension GENRE. 
+Il permet de classifier les morceaux par type de musique (Rock, Jazz, etc.). 
+Cette table est utilisée pour les analyses par genre et pour déterminer les genres les plus écoutés selon différentes périodes.
+
+	dim_mediatype.sql : Cette dimension représente le type de support du morceau (MPEG audio, Protected AAC, etc.). 
+Bien qu’elle soit moins exploitée analytiquement dans les questions de l’examen, elle garantit une modélisation complète et extensible du domaine musical.
+
+	dim_track.sql : Cette dimension représente les morceaux musicaux. 
+Elle centralise les informations descriptives d’un track : nom, compositeur, album associé, genre et type de média. 
+Elle constitue une dimension centrale reliant les faits aux dimensions descriptives.
+
+	dim_playlist.sql : Cette dimension décrit les playlists disponibles. 
+Chaque ligne représente une playlist unique avec son nom. 
+Cette dimension permet l’analyse des morceaux par regroupement thématique ou par usage.
+
+4.3.2. Table de faits
+
+	fac_track_playlist.sql : Ce modèle matérialise la table de faits du schéma en étoile.
+Son grain est défini comme un morceau présent dans une playlist.
+Elle stocke les mesures numériques utilisées dans les analyses :
+	durée du morceau en millisecondes,
+	taille du fichier en bytes,
+	prix unitaire.
+Cette table permet de réaliser l’ensemble des agrégations analytiques du projet.
+
+4.4. Vues analytiques – Questions d’examen
+
+Les 11 questions de l’examen sont implémentées sous forme de vues dbt.
+Chaque question correspond à un fichier SQL distinct dans le dossier analytics.
+Les vues exploitent exclusivement les tables du schéma en étoile et sont matérialisées sous forme de views dans Snowflake.
+
+	q01_albums_multi_cd.sql : Cette vue retourne les titres des albums comportant plus d’un CD. 
+Elle s’appuie sur la dimension ALBUM et applique un filtre sur l’attribut cd_year.
+
+	q02_tracks_2000_2002.sql : Cette vue liste les morceaux produits en 2000 ou 2002. 
+Elle combine les dimensions TRACK et ALBUM pour filtrer sur l’année de production.
+
+	q03_tracks_rock_jazz.sql : Cette vue retourne le nom et le compositeur des morceaux appartenant aux genres Rock et Jazz. 
+Elle utilise la dimension GENRE pour classifier les morceaux.
+
+	q04_top10_longest_albums.sql : Cette vue calcule la durée totale des albums en agrégeant les durées des morceaux. 
+Elle retourne les 10 albums les plus longs.
+
+	q05_albums_by_artist.sql : Cette vue calcule le nombre d’albums produits par chaque artiste en réalisant un comptage distinct des albums par artiste.
+
+	q06_tracks_by_artist.sql : Cette vue retourne le nombre total de morceaux produits par chaque artiste, en évitant les doublons grâce à un comptage distinct.
+
+	q07_most_listened_genre_2000s.sql : Cette vue identifie le genre musical le plus écouté dans les années 2000 en sommant les durées d’écoute des morceaux sur la période.
+
+	q08_playlists_tracks_gt_4min.sql : Cette vue liste les playlists contenant au moins un morceau de plus de 4 minutes. 
+Elle applique un filtre sur la durée des morceaux.
+
+	q09_rock_tracks_france.sql : Cette vue retourne les morceaux de Rock dont les artistes sont originaires de France, en combinant les dimensions GENRE et ARTIST.
+
+	q10_avg_track_size_by_genre.sql : Cette vue calcule la taille moyenne des morceaux par genre musical à partir de la mesure bytes.
+
+	q11_playlists_artists_before_1990.sql : Cette vue retourne les playlists où figurent des artistes nés avant 1990.
+Elle permet une analyse générationnelle.
+
+4.5. Arborescence finale du projet avec DBT 
+
+Le projet dbt est structuré selon les bonnes pratiques recommandées par dbt afin de séparer les sources, les transformations analytiques (marts) et les vues de consommation.
+
+music_dbt_exam/
+├── dbt_project.yml
+├── models/
+│   ├── sources/
+│   │   └── schema.yml
+│   ├── marts/
+│   │   ├── dimensions/
+│   │   │   ├── dim_artist.sql
+│   │   │   ├── dim_album.sql
+│   │   │   ├── dim_genre.sql
+│   │   │   ├── dim_mediatype.sql
+│   │   │   ├── dim_track.sql
+│   │   │   └── dim_playlist.sql
+│   │   └── facts/
+│   │       └── fac_track_playlist.sql
+│   └── analytics/
+│       ├── q01_albums_multi_cd.sql
+│       ├── q02_tracks_2000_2002.sql
+│       ├── q03_tracks_rock_jazz.sql
+│       ├── q04_top10_longest_albums.sql
+│       ├── q05_albums_by_artist.sql
+│       ├── q06_tracks_by_artist.sql
+│       ├── q07_most_listened_genre_2000.sql
+│       ├── q08_playlists_tracks_gt_4min.sql
+│       ├── q09_rock_tracks_france.sql
+│       ├── q10_avg_track_size_by_genre.sql
+│       └── q11_playlists_artists_before_1990.sql
+
+4.6. Exécution du projet DBT
+
+Lors de l’exécution de la commande dbt run, dbt identifie automatiquement les dépendances entre les modèles grâce aux fonctions ref() et source().
+Les modèles du dossier marts sont exécutés en premier afin de construire le schéma en étoile.
+Les modèles du dossier analytics sont ensuite exécutés pour produire les vues analytiques.
+Cette organisation permet également une exécution ciblée grâce aux tags.
+
+Voici les commandes dbt utilisées lors du projet :
+• dbt debug : vérification de la configuration et de la connexion Snowflake.
+• dbt run : exécution complète des modèles dbt.
+• dbt run --select tag:star_schema : exécution ciblée du schéma en étoile.
+• dbt run --select tag:analytics_exam : exécution des analyses uniquement.
+
+
+4.7. Vérification finale dans Snowflake
+
+Je retrouve bien, dans Database Explorer STAR_SCHEMA dans MUSIC_DB avec les tables (dimensions et facts) et les Views pour les réponses aux 11 questions
+
+	La création des tables du schéma en étoile est vérifiée à l’aide de la commande :
+SHOW TABLES IN SCHEMA MUSIC_DB.STAR_SCHEMA;
+
+	La création des vues analytiques est vérifiée à l’aide de la commande :
+SHOW VIEWS IN SCHEMA MUSIC_DB.STAR_SCHEMA;
